@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Trioload's default API endpoint is the local development server
+  (http://10.0.2.2:8000 on the emulator, or a LAN address on devices).
+  Android blocks cleartext HTTP by default on API 28+, so local development
+  needs an explicit allowance. Replace this with HTTPS-only settings before
+  shipping a production build.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
