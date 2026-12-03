@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -33,6 +34,9 @@ final initialSharedLinkProvider = FutureProvider<SharedLink?>((ref) async {
 final packageInfoProvider = FutureProvider<PackageInfo>((ref) => PackageInfo.fromPlatform());
 
 final historyRepositoryProvider = FutureProvider<HistoryRepository>((ref) async {
+  if (kIsWeb) {
+    return WebHistoryRepository(ref.watch(sharedPreferencesProvider));
+  }
   final database = await openTrioloadDatabase();
-  return HistoryRepository(database);
+  return SqfliteHistoryRepository(database);
 });

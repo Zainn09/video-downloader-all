@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -340,7 +341,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             const SizedBox(height: 16),
             Center(
               child: Text(
-                'Tip: use Android’s Share sheet on a link to send it straight here.',
+                kIsWeb
+                    ? 'Tip: paste any Instagram, YouTube or TikTok link above and tap Detect.'
+                    : 'Tip: use Android’s Share sheet on a link to send it straight here.',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(color: AppPalette.muted(context)),
               ),

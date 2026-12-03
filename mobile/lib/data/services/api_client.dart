@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -8,6 +7,7 @@ import '../../core/utils/url_utils.dart';
 import '../models/health_status.dart';
 import '../models/inspection.dart';
 import '../models/save_result.dart';
+import 'network_error_stub.dart' if (dart.library.io) 'network_error_io.dart';
 
 class ApiException implements Exception {
   ApiException(this.message, {this.statusCode, this.requestId, this.isNetworkError = false});
@@ -82,18 +82,21 @@ class ApiClient {
         'The Trioload server took too long to respond. Check your connection and try again.',
         isNetworkError: true,
       );
-    } on SocketException {
+    } on http.ClientException {
       throw ApiException(
         'Cannot reach the Trioload server. Check the API address in Settings.',
         isNetworkError: true,
       );
-    } on http.ClientException {
-      throw ApiException(
-        'The connection was interrupted. Check the API address in Settings.',
-        isNetworkError: true,
-      );
     } on FormatException {
       throw ApiException('The Trioload server address is invalid. Check Settings.');
+    } catch (error) {
+      if (isSocketError(error)) {
+        throw ApiException(
+          'Cannot reach the Trioload server. Check the API address in Settings.',
+          isNetworkError: true,
+        );
+      }
+      rethrow;
     }
   }
 

@@ -1,20 +1,21 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import '../../core/utils/url_utils.dart';
-import '../models/app_settings.dart';
 import '../models/download_task.dart';
 import '../models/history_entry.dart';
 import '../models/inspection.dart';
 import '../models/save_result.dart';
 import '../providers.dart';
+import '../services/download_saver_stub.dart'
+    if (dart.library.io) '../services/download_saver_io.dart' as saver;
+import '../services/download_saver_types.dart';
 import 'history_controller.dart';
 import 'settings_controller.dart';
+
+export '../services/download_saver_types.dart' show DownloadException;
 
 final downloadManagerProvider =
     NotifierProvider<DownloadManager, List<DownloadTask>>(DownloadManager.new);
@@ -126,110 +127,53 @@ class DownloadManager extends Notifier<List<DownloadTask>> {
     if (initial == null) return;
     _running.add(id);
 
-    http.Client? client;
-    File? target;
-    IOSink? sink;
-    var cancelled = false;
-
     try {
       _update(id, (task) => task.copyWith(status: DownloadStatus.downloading, error: null, note: null));
-      client = http.Client();
-      _clients[id] = client;
+      final settings = ref.read(settingsProvider);
 
-      final request = http.Request('GET', Uri.parse(initial.url));
-      request.headers['User-Agent'] = 'Trioload-Android/1.0';
-      request.headers['Accept'] = '*/*';
-
-      final response = await client.send(request).timeout(const Duration(seconds: 30));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw DownloadException('The file server returned HTTP ${response.statusCode}.');
-      }
-      if (response.contentLength != null && response.contentLength! > _maxBytes) {
-        throw const DownloadException('This file is larger than the 4 GB download limit.');
-      }
-
-      final documents = await getApplicationDocumentsDirectory();
-      final directory = Directory(p.join(documents.path, 'Trioload', 'downloads'));
-      await directory.create(recursive: true);
-      target = await _uniqueFile(directory, initial.fileName);
-
-      final total = response.contentLength ?? initial.totalBytes;
-      _update(
-        id,
-        (task) => task.copyWith(
-          fileName: p.basename(target!.path),
-          totalBytes: total,
-          receivedBytes: 0,
-        ),
+      final outcome = await saver.executeDownload(
+        url: initial.url,
+        fileName: initial.fileName,
+        initialTotalBytes: initial.totalBytes,
+        mimeType: initial.mimeType,
+        saveLocation: settings.saveLocation,
+        storageBridge: ref.read(storageBridgeProvider),
+        maxBytes: _maxBytes,
+        isCancelled: () => _cancelled.contains(id),
+        registerClient: (client) => _clients[id] = client,
+        onProgress: ({String? fileName, int? totalBytes, required int receivedBytes}) {
+          _update(
+            id,
+            (task) => task.copyWith(
+              fileName: fileName ?? task.fileName,
+              totalBytes: totalBytes ?? task.totalBytes,
+              receivedBytes: receivedBytes,
+            ),
+          );
+        },
       );
 
-      sink = target.openWrite();
-      var received = 0;
-      var lastEmit = DateTime.now();
-
-      await for (final chunk in response.stream) {
-        if (_cancelled.contains(id)) {
-          cancelled = true;
-          break;
-        }
-        received += chunk.length;
-        if (received > _maxBytes) {
-          throw const DownloadException('This file is larger than the 4 GB download limit.');
-        }
-        sink.add(chunk);
-        final now = DateTime.now();
-        if (now.difference(lastEmit).inMilliseconds >= 180) {
-          lastEmit = now;
-          _update(id, (task) => task.copyWith(receivedBytes: received));
-        }
-      }
-
-      await sink.flush();
-      await sink.close();
-      sink = null;
-
-      if (cancelled) {
-        await _deleteQuietly(target);
+      if (outcome.cancelled) {
         _update(
           id,
-          (task) => task.copyWith(status: DownloadStatus.cancelled, error: null, receivedBytes: received),
+          (task) => task.copyWith(
+            status: DownloadStatus.cancelled,
+            error: null,
+            receivedBytes: outcome.receivedBytes,
+          ),
         );
         return;
-      }
-
-      final settings = ref.read(settingsProvider);
-      var location = target.path;
-      var note = settings.saveLocation == SaveLocation.deviceDownloads
-          ? null
-          : 'Saved inside Trioload storage. Open it from History.';
-      var savedToDownloads = false;
-
-      if (settings.saveLocation == SaveLocation.deviceDownloads) {
-        try {
-          final saved = await ref.read(storageBridgeProvider).publishToDownloads(
-                path: target.path,
-                displayName: p.basename(target.path),
-                mimeType: initial.mimeType ?? 'application/octet-stream',
-              );
-          location = saved.location;
-          savedToDownloads = true;
-          if (saved.isContentUri) {
-            await _deleteQuietly(target);
-          }
-        } catch (_) {
-          note = 'The Downloads folder was unavailable. A copy was kept in Trioload storage.';
-        }
       }
 
       _update(
         id,
         (task) => task.copyWith(
           status: DownloadStatus.completed,
-          receivedBytes: received,
-          totalBytes: received,
-          location: location,
-          fileName: p.basename(target!.path),
-          note: note,
+          receivedBytes: outcome.receivedBytes,
+          totalBytes: outcome.receivedBytes,
+          location: outcome.location,
+          fileName: outcome.fileName ?? task.fileName,
+          note: outcome.note,
         ),
       );
 
@@ -240,7 +184,7 @@ class DownloadManager extends Notifier<List<DownloadTask>> {
           unawaited(
             ref.read(notificationBridgeProvider).showDownloadResult(
                   title: 'Download complete',
-                  message: savedToDownloads
+                  message: outcome.savedToDownloads
                       ? '${completed.fileName} was saved to your Downloads folder.'
                       : '${completed.fileName} was saved inside Trioload.',
                   success: true,
@@ -250,13 +194,12 @@ class DownloadManager extends Notifier<List<DownloadTask>> {
       }
     } catch (error) {
       if (_cancelled.contains(id)) {
-        await _deleteQuietly(target);
         _update(
           id,
           (task) => task.copyWith(status: DownloadStatus.cancelled, error: null, note: null),
         );
       } else {
-        final message = _friendlyError(error);
+        final message = saver.mapDownloadError(error);
         _update(
           id,
           (task) => task.copyWith(
@@ -276,13 +219,6 @@ class DownloadManager extends Notifier<List<DownloadTask>> {
         }
       }
     } finally {
-      if (sink != null) {
-        try {
-          await sink.close();
-        } catch (_) {
-          // Ignore a secondary close failure.
-        }
-      }
       _clients.remove(id)?.close();
       _running.remove(id);
       _cancelled.remove(id);
@@ -315,27 +251,6 @@ class DownloadManager extends Notifier<List<DownloadTask>> {
     }
   }
 
-  Future<File> _uniqueFile(Directory directory, String fileName) async {
-    final base = p.basenameWithoutExtension(fileName);
-    final extension = p.extension(fileName);
-    var candidate = File(p.join(directory.path, fileName));
-    var index = 1;
-    while (await candidate.exists()) {
-      candidate = File(p.join(directory.path, '$base ($index)$extension'));
-      index++;
-    }
-    return candidate;
-  }
-
-  Future<void> _deleteQuietly(File? file) async {
-    if (file == null) return;
-    try {
-      if (await file.exists()) await file.delete();
-    } catch (_) {
-      // Best effort cleanup.
-    }
-  }
-
   String _safeFileName(String value, String? mimeType) {
     var name = value.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
     if (name.isEmpty) name = 'trioload_${DateTime.now().millisecondsSinceEpoch}';
@@ -344,22 +259,4 @@ class DownloadManager extends Notifier<List<DownloadTask>> {
     }
     return name;
   }
-
-  String _friendlyError(Object error) {
-    if (error is DownloadException) return error.message;
-    if (error is TimeoutException) return 'The download timed out. Try again.';
-    if (error is SocketException || error is http.ClientException) {
-      return 'The connection was interrupted. Check your network and retry.';
-    }
-    if (error is FileSystemException) return 'The file could not be written to storage.';
-    return 'The download failed. Try again.';
-  }
-}
-
-class DownloadException implements Exception {
-  const DownloadException(this.message);
-  final String message;
-
-  @override
-  String toString() => message;
 }

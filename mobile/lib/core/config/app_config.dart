@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 /// Configuration that is safe to compile into the app.
 abstract final class AppConfig {
   static const String appName = 'Trioload';
@@ -15,6 +17,11 @@ abstract final class AppConfig {
   /// Android emulators reach the host machine through 10.0.2.2.
   static const String emulatorApiBaseUrl = 'http://10.0.2.2:8000';
 
-  static String get defaultApiBaseUrl =>
-      buildTimeApiBaseUrl.trim().isNotEmpty ? buildTimeApiBaseUrl.trim() : emulatorApiBaseUrl;
+  /// Web and desktop builds running on the host reach the local API directly.
+  static const String localApiBaseUrl = 'http://127.0.0.1:8000';
+
+  static String get defaultApiBaseUrl {
+    if (buildTimeApiBaseUrl.trim().isNotEmpty) return buildTimeApiBaseUrl.trim();
+    return kIsWeb ? localApiBaseUrl : emulatorApiBaseUrl;
+  }
 }

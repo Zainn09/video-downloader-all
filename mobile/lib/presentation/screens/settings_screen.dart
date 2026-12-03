@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -168,7 +169,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       enableSuggestions: false,
                       keyboardType: TextInputType.url,
                       decoration: InputDecoration(
-                        hintText: settings.usesDefaultApi ? 'Using default address' : 'http://192.168.1.10:8000',
+                        hintText: settings.usesDefaultApi
+                            ? 'Using default address'
+                            : (kIsWeb ? 'http://127.0.0.1:8000' : 'http://192.168.1.10:8000'),
                         prefixIcon: const Icon(Icons.public_rounded, size: 20),
                         errorText: _apiError,
                       ),

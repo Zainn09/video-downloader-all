@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,11 +14,13 @@ import 'data/providers.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await SystemChrome.setPreferredOrientations([
-    DeviceOrientation.portraitUp,
-    DeviceOrientation.portraitDown,
-  ]);
-  SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle.light);
+  if (!kIsWeb) {
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
+    ]);
+    SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle.light);
+  }
 
   final preferences = await SharedPreferences.getInstance();
   runApp(
@@ -61,7 +64,7 @@ class _TrioloadAppState extends ConsumerState<TrioloadApp> {
       themeMode: settings.theme.themeMode,
       routerConfig: router,
       builder: (context, child) {
-        return MediaQuery(
+        final content = MediaQuery(
           data: MediaQuery.of(context).copyWith(
             textScaler: MediaQuery.of(context).textScaler.clamp(
               minScaleFactor: 0.9,
@@ -69,6 +72,18 @@ class _TrioloadAppState extends ConsumerState<TrioloadApp> {
             ),
           ),
           child: child ?? const SizedBox.shrink(),
+        );
+        if (!kIsWeb || MediaQuery.sizeOf(context).width <= 640) {
+          return content;
+        }
+        return ColoredBox(
+          color: Theme.of(context).scaffoldBackgroundColor,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: content,
+            ),
+          ),
         );
       },
     );
